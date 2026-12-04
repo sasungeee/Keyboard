@@ -1,0 +1,31 @@
+The English, Russian and Ukrainian word lists in this APK are adapted from
+wordfreq 3.1.1 by Robyn Speer, https://github.com/rspeer/wordfreq.
+The data adapted from wordfreq are distributed under CC BY-SA 4.0.
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Keyboard filters the ranked data to the keyboard alphabets, normalizes
+apostrophes and includes conversational vocabulary. The resulting lists contain
+300,000 English entries, 500,000 Russian entries and 500,000 Ukrainian entries.
+
+The supplemental Ukrainian headwords are taken from the Ukrainian Hunspell
+dictionary 6.8.0 by the dict_uk contributors (Andriy Rysin, Vasyl Starko et al.).
+Keyboard removes flags, filters to lowercase keyboard words and sorts additional
+entries by length and spelling. The Hunspell source data and these changes
+are available under the Mozilla Public License 1.1 (HUNSPELL-LICENSE-NOTICE.txt).
+Original dictionary and source:
+https://github.com/brown-uk/dict_uk/releases/download/v6.8.0/hunspell-uk_UA_6.8.0.zip
+https://github.com/brown-uk/dict_uk/tree/v6.8.0/distr/hunspell
+
+Upstream sources include Google Books Ngrams (https://books.google.com/ngrams),
+Wikipedia (https://www.wikipedia.org), the Leeds Internet Corpus (University
+of Leeds Centre for Translation Studies, http://corpus.leeds.ac.uk/list.html),
+ParaCrawl (https://paracrawl.eu), and OPUS OpenSubtitles data originating from
+OpenSubtitles (https://www.opensubtitles.org).
+
+The freely available SUBTLEX data are by Marc Brysbaert and colleagues,
+including Boris New (SUBTLEX-US) and Walter J. B. van Heuven, Pawel Mandera,
+Emmanuel Keuleers and Marc Brysbaert (SUBTLEX-UK).
+http://crr.ugent.be/programs-data/subtitle-frequencies
+
+The upstream documentation includes the full set of source acknowledgements.
+https://github.com/rspeer/wordfreq#citations-to-work-that-wordfreq-is-built-on
