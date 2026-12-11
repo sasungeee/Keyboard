@@ -8,7 +8,16 @@ final class SwipePath {
     final byte[] points;
     final float length;
 
-    SwipePath(List<float[]> line) {
+    final float[][] turns;
+
+    SwipePath(List<float[]> line) {this(line,true);}
+    private SwipePath(List<float[]> line,boolean gesture) {
+        if(gesture) {
+            List<float[]> corners=new ArrayList<>();
+            corners.add(line.get(0));
+            simplify(line,0,line.size()-1,corners,0);
+            turns=corners.toArray(new float[0][]);
+        } else turns=null;
         length=length(line);
         float[] sampled=sample(line,length);
         points=new byte[BYTES];
@@ -66,10 +75,32 @@ final class SwipePath {
                     rounded.set(i,new float[]{b[0]+cornerCut*(a[0]+c[0]-2*b[0]),
                         b[1]+cornerCut*(a[1]+c[1]-2*b[1])});
                 }
-                return new SwipePath(rounded);
+                return new SwipePath(rounded,false);
             }
-            return new SwipePath(line);
+            return new SwipePath(line,false);
         }
+    }
+    static float distanceSquared(float[] p,float[] a,float bx,float by) {
+        float dx=bx-a[0],dy=by-a[1];
+        float fraction=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/Math.max(.00001f,dx*dx+dy*dy);
+        fraction=Math.max(0,Math.min(1,fraction));
+        dx=p[0]-a[0]-fraction*dx;
+        dy=p[1]-a[1]-fraction*dy;
+        return dx*dx+dy*dy;
+    }
+    // Keep deliberate bends while ignoring wobble inside a key.
+    private static void simplify(List<float[]> line,int start,int end,List<float[]> corners,int depth) {
+        float[] a=line.get(start),b=line.get(end);
+        int split=-1;
+        float largest=.32f*.32f;
+        for(int i=start+1;i<end;i++) {
+            float error=distanceSquared(line.get(i),a,b[0],b[1]);
+            if(error>largest) {largest=error;split=i;}
+        }
+        if(split>=0 && depth<8) {
+            simplify(line,start,split,corners,depth+1);
+            simplify(line,split,end,corners,depth+1);
+        } else corners.add(b);
     }
     private static float gap(float[] a,float[] b) {
         return (float)Math.hypot(a[0]-b[0],a[1]-b[1]);

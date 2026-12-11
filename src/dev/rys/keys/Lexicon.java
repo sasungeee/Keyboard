@@ -91,31 +91,72 @@ final class Lexicon {
         if(rank<0 && personal && learned.containsKey(candidate)) extra.add(candidate);
     }
     private final class Matches {
-        final double[] scores={Double.MAX_VALUE,Double.MAX_VALUE,Double.MAX_VALUE};
-        final List<String> words=new ArrayList<>(3);
-        void offer(double score,int rank,String known) {
-            if(score>=scores[2]) return;
+        final double[] scores;
+        final List<String> words;
+        double bestShape;
+        Matches(int limit) {
+            scores=new double[limit];
+            Arrays.fill(scores,Double.MAX_VALUE);
+            words=new ArrayList<>(limit);
+        }
+        void offer(double score,int rank,String known,double shape) {
+            int last=scores.length-1;
+            if(score>=scores[last]) return;
             String word=known==null?index.word(rank):known;
             int old=words.indexOf(word);
             if(old>=0) {
                 if(score>=scores[old]) return;
                 words.remove(old);
-                for(int j=old;j<2;j++) scores[j]=scores[j+1];
-                scores[2]=Double.MAX_VALUE;
+                System.arraycopy(scores,old+1,scores,old,last-old);
+                scores[last]=Double.MAX_VALUE;
             }
             int i=0;
             while(i<words.size() && scores[i]<=score) i++;
-            for(int j=2;j>i;j--) scores[j]=scores[j-1];
+            System.arraycopy(scores,i,scores,i+1,last-i);
             scores[i]=score;words.add(i,word);
-            if(words.size()>3) words.remove(3);
+            if(i==0) bestShape=shape;
+            if(words.size()>scores.length) words.remove(scores.length);
         }
     }
-    private static double score(SwipePath trace,byte[] points,double ends,float length,int rank) {
+    private static double score(SwipePath trace,byte[] points,double ends,float length) {
         return SwipePath.shapeDistance(points,trace.points)+ends*.65
-            +Math.abs(Math.log((trace.length+1)/(length+1)))*.9+.023*Math.log1p(rank);
+            +Math.abs(Math.log((trace.length+1)/(length+1)))*.9;
+    }
+    // Align letters with bends in their original order. A letter along a straight
+    // segment needs no turn. Each actual turn can independently fall short of its key.
+    private double turnCost(float[][] turns,String word) {
+        float[][] keys=new float[word.length()][];
+        int count=0;
+        for(int i=0;i<word.length();i++) {
+            float[] key=alphabet.centers.get(word.charAt(i));
+            if(word.charAt(i)!='\'' && (count==0 || key!=keys[count-1])) keys[count++]=key;
+        }
+        int last=turns.length-1;
+        float[] cost=new float[last+1],next=new float[last+1];
+        Arrays.fill(cost,Float.POSITIVE_INFINITY);
+        cost[0]=0;
+        for(int i=1;i<count-1;i++) {
+            float[] key=keys[i];
+            float bx=key[0]+SwipePath.FAST_CORNER_CUT*(keys[i-1][0]+keys[i+1][0]-2*key[0]);
+            float by=key[1]+SwipePath.FAST_CORNER_CUT*(keys[i-1][1]+keys[i+1][1]-2*key[1]);
+            for(int j=0;j<last;j++) {
+                float[] a=turns[j],b=turns[j+1];
+                next[j]=cost[j]+.015f+SwipePath.distanceSquared(key,a,b[0],b[1]);
+                if(j>0) {
+                    float miss=SwipePath.distanceSquared(a,key,bx,by);
+                    float dx=key[0]-a[0],dy=key[1]-a[1];
+                    next[j]=Math.min(next[j],cost[j-1]+miss+.055f*(dx*dx+dy*dy));
+                    next[j]=Math.min(next[j],next[j-1]+1.6f);
+                }
+            }
+            float[] swap=cost;cost=next;next=swap;
+        }
+        float best=cost[0]+(last-1)*1.6f;
+        for(int j=1;j<last;j++) best=Math.min(best,cost[j]+(last-1-j)*1.6f);
+        return best/Math.max(1,last-1);
     }
     List<String> swipe(SwipePath trace,boolean personal) {
-        Matches best=new Matches();
+        Matches best=new Matches(96);
         ByteBuffer data=index.data.duplicate();
         byte[] points=new byte[SwipePath.BYTES];
         for(int group=0;group<index.groups;group++) {
@@ -125,15 +166,25 @@ final class Lexicon {
             data.position(index.start(group));
             while(data.position()<end) {
                 int rank=data.getInt();float length=data.getFloat();data.get(points);
-                best.offer(score(trace,points,ends,length,rank),rank,null);
+                double shape=score(trace,points,ends,length);
+                best.offer(shape+.04*Math.log1p(rank),rank,null,shape);
             }
         }
         if(personal) for(Entry e:frequent) {
             double ends=SwipePath.endsDistance(e.path.endpoints(),trace.points);
-            if(ends<=4.5 && e.path.length>0) best.offer(Math.min(score(trace,e.path.points,ends,e.path.length,e.rank),
-                score(trace,e.fast.points,ends,e.fast.length,e.rank))
-                -Math.min(1.4,.28*Math.log1p(e.uses)),e.rank,e.word);
+            if(ends<=4.5 && e.path.length>0) {
+                double shape=Math.min(score(trace,e.path.points,ends,e.path.length),score(trace,e.fast.points,ends,e.fast.length));
+                best.offer(shape+.04*Math.log1p(e.rank)-Math.min(.28,.12*Math.log1p(e.uses)),e.rank,e.word,shape);
+            }
         }
-        return best.words;
+        Matches result=new Matches(3);
+        // An almost exact sampled template already accounts for rounded turns.
+        double weight=Math.min(1,8*Math.max(0,best.bestShape-.08));
+        for(int i=0;i<best.words.size();i++) {
+            String word=best.words.get(i);
+            double penalty=weight==0 || trace.turns==null?0:weight*turnCost(trace.turns,word);
+            result.offer(best.scores[i]+penalty,0,word,0);
+        }
+        return result.words;
     }
 }

@@ -29,6 +29,35 @@ public class KeyboardService extends InputMethodService {
     private long lastShiftTap=-1;
     private boolean swipeField,predict,gestureWord,swipeComposing,allowPersonal;
     private String composing="";
+    private SwipeUndo undo;
+    private boolean wholeWordDelete() {return prefs.getBoolean("deleteSwipeWord",false);}
+    private ExtractedText selection(InputConnection ic) {
+        ExtractedTextRequest request=new ExtractedTextRequest();
+        request.hintMaxChars=1;
+        request.hintMaxLines=1;
+        return ic.getExtractedText(request,0);
+    }
+    private int insertionStart(InputConnection ic) {
+        ExtractedText text=selection(ic);
+        if(text==null || text.selectionStart<0 || text.selectionEnd<0) return -1;
+        return text.startOffset+Math.min(text.selectionStart,text.selectionEnd);
+    }
+    private boolean eraseSwipe(InputConnection ic) {
+        ExtractedText text=selection(ic);
+        if(text!=null && text.selectionStart>=0 && text.selectionEnd>=0) {
+            if(!undo.atCursor(text.startOffset+text.selectionStart,text.startOffset+text.selectionEnd)) return false;
+        } else {
+            CharSequence selected=ic.getSelectedText(0);
+            if(selected!=null && selected.length()>0) return false;
+        }
+        CharSequence before=ic.getTextBeforeCursor(undo.word.length(),0);
+        if(!undo.matches(before)) {
+            // Editors can withhold surrounding text while still supporting composition.
+            return before==null && swipeComposing && ic.commitText("",1);
+        }
+        ic.finishComposingText();
+        return ic.deleteSurroundingText(undo.word.length(),0);
+    }
     private SwipePath originalSwipe,erasedSwipe;
     private String correctionContext;
     private final SwipeCorrections[] corrections=new SwipeCorrections[Layout.LANG.length];
@@ -55,6 +84,7 @@ public class KeyboardService extends InputMethodService {
         if("autoCaps".equals(key) || "languages".equals(key)) updateShift();
         if(board!=null && (Control.HEIGHT.name().equals(key) || Control.SUGGESTION_HEIGHT.name().equals(key))) board.requestLayout();
         if("color0".equals(key)) updateNavigationBar();
+        if("deleteSwipeWord".equals(key)) undo=null;
         if("learn".equals(key)) clearCorrection();
         if("learn".equals(key) && !gestureWord) suggest();
         else refresh();
@@ -153,7 +183,10 @@ public class KeyboardService extends InputMethodService {
         predict=capsField && (info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)==0;
         allowPersonal=predict && (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)==0;
         if(restarting && getCurrentInputConnection()!=null) getCurrentInputConnection().finishComposingText();
+        SwipeUndo previous=undo;
         reset();
+        if(restarting && swipeField && previous!=null && previous.end>=0
+            && previous.atCursor(info.initialSelStart,info.initialSelEnd)) undo=previous;
         boolean numericLayout=type==InputType.TYPE_CLASS_NUMBER || type==InputType.TYPE_CLASS_PHONE || type==InputType.TYPE_CLASS_DATETIME;
         page=numericLayout?0:-1;typingLiteral=false;
         clipOpen=false;resetShift();updateShift();
@@ -164,11 +197,23 @@ public class KeyboardService extends InputMethodService {
     }
     @Override public void onUpdateSelection(int os,int oe,int ns,int ne,int cs,int ce) {
         super.onUpdateSelection(os,oe,ns,ne,cs,ce);
-        if(!composing.isEmpty() && (ns!=ne || (ce>=0 && ne!=ce) || (ce<0 && ns!=os))) finishWord();
+        if(undo!=null && !undo.atCursor(ns,ne)) {
+            finishWord();
+        } else {
+            if(undo!=null) undo.end=ne;
+            if(!composing.isEmpty() && (ns!=ne || (ce>=0 && ne!=ce) || (ce<0 && (ns!=os || undo!=null)))) {
+                // The editor may have committed our composing span as plain text.
+                SwipeUndo inserted=undo;
+                SwipePath trace=originalSwipe;
+                finishWord();
+                undo=inserted;
+                if(undo!=null) originalSwipe=trace;
+            }
+        }
         if(ns!=os || ne!=oe) {updateShift();refresh();}
     }
     void refresh() {if(board!=null) board.refresh();}
-    private void reset() {clearCorrection();composing="";gestureWord=false;swipeComposing=false;choices=Collections.emptyList();}
+    private void reset() {undo=null;clearCorrection();composing="";gestureWord=false;swipeComposing=false;choices=Collections.emptyList();}
     private void finishWord() {
         InputConnection ic=getCurrentInputConnection();
         if(!composing.isEmpty() && ic!=null) ic.finishComposingText();
@@ -211,7 +256,9 @@ public class KeyboardService extends InputMethodService {
         if(index>=choices.size()) return;
         InputConnection ic=getCurrentInputConnection();
         if(ic==null) return;
-        ic.setComposingText(choices.get(index),1);
+        String choice=choices.get(index);
+        if(!ic.setComposingText(choice,1)) return;
+        if(undo!=null) undo=new SwipeUndo(choice,undo.end<0?-1:undo.end-undo.word.length());
         composing=choices.get(index);gestureWord=true;choices=Collections.emptyList();updateShift();refresh();
     }
     void swipe(List<float[]> trace) {
@@ -229,10 +276,12 @@ public class KeyboardService extends InputMethodService {
             CharSequence last=ic.getTextBeforeCursor(1,0);
             boolean space=last!=null && last.length()>0 && Character.isLetterOrDigit(last.charAt(0));
             boolean capitalize=shift || (!manualShift && autoCaps()==Capitalization.WORDS);
+            int start=wholeWordDelete()?insertionStart(ic):-1;
+            if(space && start>=0) start++;
             if(!predict) {
                 // A URL bar may supply inline completion. Replace its selection in one edit.
                 String word=capitalize?capitalized(matches).get(0):matches.get(0);
-                ic.commitText(space?" "+word:word,1);
+                if(ic.commitText(space?" "+word:word,1) && wholeWordDelete()) undo=new SwipeUndo(word,start);
                 typingLiteral=true;manualShift=false;lastShiftTap=-1;updateShift();refresh();
                 return;
             }
@@ -240,7 +289,9 @@ public class KeyboardService extends InputMethodService {
             choices=capitalize?capitalized(matches):matches;
             composing=choices.get(0);gestureWord=true;swipeComposing=true;
             manualShift=false;lastShiftTap=-1;updateShift();
-            ic.setComposingText(composing,1);
+            if(ic.setComposingText(composing,1)) {
+                if(wholeWordDelete()) undo=new SwipeUndo(composing,start);
+            } else reset();
         } finally {ic.endBatchEdit();}
         refresh();
     }
@@ -294,11 +345,20 @@ public class KeyboardService extends InputMethodService {
             case Layout.PAGE:page=(page+1)%Layout.SYMBOLS.length;break;
             case Layout.DEL:
                 SwipePath deleting=originalSwipe;
-                if(swipeComposing && prefs.getBoolean("deleteSwipeWord",false)) {
-                    ic.commitText("",1);
-                    reset();
+                if(undo!=null && wholeWordDelete()) {
+                    ic.beginBatchEdit();
+                    try {
+                        boolean removed=eraseSwipe(ic);
+                        if(removed) reset();
+                        else {
+                            finishWord();
+                            deleting=null;
+                            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                        }
+                    } finally {ic.endBatchEdit();}
+                    typingLiteral=false;
                 } else if(!composing.isEmpty()) {
-                    swipeComposing=false;
+                    undo=null;swipeComposing=false;
                     composing=composing.substring(0,composing.offsetByCodePoints(composing.length(),-1));
                     ic.setComposingText(composing,1);
                     if(composing.isEmpty()) ic.finishComposingText();
@@ -314,6 +374,7 @@ public class KeyboardService extends InputMethodService {
                 break;
             case Layout.ENTER:typingLiteral=false;acceptWord();if(!sendDefaultEditorAction(true)) sendKeyChar('\n');break;
             default:
+                undo=null;
                 String text=shift?key.toUpperCase(Locale.ROOT):key;
                 if(predict && (Character.isLetter(text.charAt(0)) || (("'".equals(text)||"’".equals(text)) && !composing.isEmpty()))) {
                     if(gestureWord) {acceptWord();ic.commitText(" ",1);}

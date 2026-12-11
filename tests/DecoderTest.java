@@ -10,6 +10,7 @@ public class DecoderTest {
     public static void main(String[] args) throws Exception {
         checkPersonalization();
         checkCorrections();
+        checkSwipeUndo();
         checkLayouts();
         checkTouchTargets();
         checkCapitalization();
@@ -29,6 +30,7 @@ public class DecoderTest {
                     throw new AssertionError("Incomplete dictionary "+lang);
                 book=new Lexicon(lang,data);
             }
+            if(lang==1) checkImpreciseSwipes(book);
             String[][] common={{"morn","morning"},{"хоро","хорошо"},{"сьогод","сьогодні"}};
             if(!book.prefix(common[lang][0],false).get(0).equals(common[lang][1]))
                 throw new AssertionError("Unexpected first completion for "+common[lang][0]);
@@ -68,6 +70,45 @@ public class DecoderTest {
             }
         }
         System.out.println("Top three: "+tries+"/"+tries+"; first: "+first+"/"+tries);
+    }
+
+    private static void checkSwipeUndo() {
+        SwipeUndo undo=new SwipeUndo("запросит",5);
+        if(!undo.atCursor(13,13) || undo.atCursor(12,12) || undo.atCursor(13,15)
+            || !undo.matches("запросит") || undo.matches("завалят") || undo.matches(null))
+            throw new AssertionError("Swipe undo must match the inserted text and caret");
+        SwipeUndo unknown=new SwipeUndo("кино",-1);
+        if(!unknown.atCursor(7,7) || unknown.atCursor(6,7))
+            throw new AssertionError("Selection with unavailable extracted text");
+    }
+
+    private static void checkImpreciseSwipes(Lexicon book) {
+        SwipePath.Alphabet alphabet=new SwipePath.Alphabet(1);
+        Random noise=new Random(31);
+        String[] words=("запросит слово пока руки пора дома кино было стол вода город когда потом экран "
+            +"плита школа письмо ответ можно запрос").split(" ");
+        int first=0;
+        for(String word:words) {
+            int correct=0;
+            for(int run=0;run<24;run++) {
+                List<float[]> line=new ArrayList<>();
+                for(int i=0;i<word.length();i++) {
+                    float[] key=alphabet.centers.get(word.charAt(i));
+                    float[] prev=alphabet.centers.get(word.charAt(Math.max(0,i-1)));
+                    float[] next=alphabet.centers.get(word.charAt(Math.min(word.length()-1,i+1)));
+                    float cut=i==0 || i==word.length()-1?0:noise.nextFloat()*.16f;
+                    line.add(new float[]{
+                        key[0]+cut*(prev[0]+next[0]-2*key[0])+(noise.nextFloat()-.5f)*.65f,
+                        key[1]+cut*(prev[1]+next[1]-2*key[1])+(noise.nextFloat()-.5f)*.65f});
+                }
+                if(book.swipe(new SwipePath(line),false).get(0).equals(word)) correct++;
+            }
+            if(word.equals("запросит") && correct<18)
+                throw new AssertionError("запросит recognized only "+correct+"/24 times");
+            first+=correct;
+        }
+        if(first<380) throw new AssertionError("Mixed corner cuts: "+first+"/480");
+        System.out.println("Mixed corner cuts, first: "+first+"/480");
     }
 
     private static void checkLayouts() {
